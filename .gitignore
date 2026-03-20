@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+aligned_faces/
+build/
+dist/
+*.mp4
