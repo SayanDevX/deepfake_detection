@@ -13,16 +13,16 @@ VIDEO_PATH     = "v3.mp4"
 OUTPUT_PATH    = "aligned faces"
 SAVE_PER       = 3       # Extract every Nth frame
 DETECT_HEIGHT  = 240     # Downscale for detection
-OUTPUT_SIZE    = 1024    # Final crop size (larger = better model input quality)
+OUTPUT_SIZE    = 1024    # Final crop size
 PREFETCH_SIZE  = 256     # Frame buffer depth
-DETECT_WORKERS = 8       # Concurrent GPU inference threads  
+DETECT_WORKERS = 8       # Concurrent inference threads
 WRITE_WORKERS  = 8       # Concurrent disk write threads
 # ------------------------------------------
 
 import shutil
 
 os.makedirs(OUTPUT_PATH, exist_ok=True)
-shutil.rmtree(OUTPUT_PATH)   # Clear previous run's output
+shutil.rmtree(OUTPUT_PATH)
 os.makedirs(OUTPUT_PATH)
 
 saved_counter = [0]
@@ -36,7 +36,7 @@ H = vs_probe.height
 fps = float(vs_probe.average_rate)
 total = vs_probe.frames
 
-# Read rotation via OpenCV (most reliable — reads the display matrix, not just the rotate tag)
+# Read rotation via OpenCV
 _probe_cap = cv2.VideoCapture(VIDEO_PATH)
 rotate_deg = int(_probe_cap.get(cv2.CAP_PROP_ORIENTATION_META))
 _probe_cap.release()
@@ -49,7 +49,6 @@ elif rotate_deg == 270:
 elif rotate_deg == 180:
     ROTATE_CODE = cv2.ROTATE_180
 
-# Swap dimensions so bbox math stays correct after rotation
 if rotate_deg in (90, 270):
     W, H = H, W
 
@@ -59,40 +58,37 @@ print(f"Video: {W}x{H} @ {fps:.2f} FPS | {total} total frames | rotation={rotate
 dscale = DETECT_HEIGHT / H
 dw     = int(W * dscale)
 
-# ---- Stage 1: PyAV multi-thread soft decode (fastest possible on CPU) ----
-# PyAV with thread_type=AUTO scales across all CPU cores, hitting 180+ FPS decode
+# ---- Stage 1: PyAV multi-thread decode ----
 frame_queue = queue.Queue(maxsize=PREFETCH_SIZE)
 
 def _reader():
     container = av.open(VIDEO_PATH)
     vs = container.streams.video[0]
     vs.codec_context.thread_type = "AUTO"
-    vs.codec_context.thread_count = 0   # Use all CPU threads
+    # NOTE for Apple Silicon: setting thread_count=0 lets PyAV use all cores.
+    # On M-series chips the OS scheduler handles efficiency/performance core
+    # distribution well. If decode feels slow, try thread_count=4 explicitly.
+    vs.codec_context.thread_count = 0
 
     for i, frame in enumerate(container.decode(vs)):
         if i % SAVE_PER == 0:
-            # Convert to numpy in BGR (colour pipeline is H264 YUV -> RGB by default)
             bgr = frame.to_ndarray(format='bgr24')
-            # Apply rotation correction if video has a rotate metadata tag
             if ROTATE_CODE is not None:
                 bgr = cv2.rotate(bgr, ROTATE_CODE)
-            # Downscale immediately
             detect_img = cv2.resize(bgr, (dw, DETECT_HEIGHT), interpolation=cv2.INTER_LINEAR)
             frame_queue.put((i, bgr, detect_img))
-        # Non-target frames are never decoded to numpy (PyAV skips colour conversion)
-    
-    frame_queue.put(None)   # sentinel
+
+    frame_queue.put(None)
     container.close()
 
 threading.Thread(target=_reader, daemon=True).start()
 
-# ---- Stage 2 + 3: Concurrent detection + async writes ----
+# ---- Stage 2 + 3: Detection + async writes ----
 start   = time.time()
 saved   = 0
 det_cnt = 0
 
 def _detect_and_save(item):
-    global saved
     fid, bgr, detect_img = item
 
     faces = detect_faces(detect_img)
@@ -101,10 +97,10 @@ def _detect_and_save(item):
 
     face_obj = faces[0]
 
-    bx1 = int(face_obj.bbox[0] / dscale)
-    by1 = int(face_obj.bbox[1] / dscale)
-    bx2 = int(face_obj.bbox[2] / dscale)
-    by2 = int(face_obj.bbox[3] / dscale)
+    bx1 = int(face_obj[0] / dscale)
+    by1 = int(face_obj[1] / dscale)
+    bx2 = int(face_obj[2] / dscale)
+    by2 = int(face_obj[3] / dscale)
 
     fw = bx2 - bx1;  fh = by2 - by1
     px = int(fw * PADDING_RATIO);  py = int(fh * PADDING_RATIO)
@@ -118,7 +114,7 @@ def _detect_and_save(item):
     crop = cv2.resize(crop, (OUTPUT_SIZE, OUTPUT_SIZE))
 
     out_path = os.path.join(OUTPUT_PATH, f"face_{fid:05d}.png")
-    cv2.imwrite(out_path, crop, [cv2.IMWRITE_PNG_COMPRESSION, 1])  # Near-lossless
+    cv2.imwrite(out_path, crop, [cv2.IMWRITE_PNG_COMPRESSION, 1])
 
     with saved_lock:
         saved_counter[0] += 1
@@ -140,7 +136,6 @@ while True:
               f"{det_cnt/elapsed:.1f} det/s | "
               f"Scan {det_cnt*SAVE_PER/elapsed:.0f} FPS")
 
-# Flush all outstanding work
 pool_det.shutdown(wait=True)
 saved = saved_counter[0]
 

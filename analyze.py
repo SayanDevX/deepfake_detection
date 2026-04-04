@@ -16,13 +16,15 @@ import argparse
 import random
 
 # Force UTF-8 output on Windows to handle special characters
-if sys.stdout.encoding != 'utf-8':
+if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 # ---- Parse args ----
 parser = argparse.ArgumentParser()
-parser.add_argument("--dir",    default="aligned faces", help="Folder containing extracted face images")
-parser.add_argument("--sample", type=int, default=0,     help="Random sample N faces (0 = all)")
+parser.add_argument("--dir",    default="aligned faces",
+                    help="Folder containing extracted face images")
+parser.add_argument("--sample", type=int, default=0,
+                    help="Random sample N faces (0 = all)")
 args = parser.parse_args()
 
 FACE_DIR = args.dir
@@ -36,7 +38,7 @@ all_files = sorted([
 
 if not all_files:
     print(f"No face images found in '{FACE_DIR}'. Run extractor.py first.")
-    exit(1)
+    sys.exit(1)
 
 if args.sample > 0 and args.sample < len(all_files):
     all_files = random.sample(all_files, args.sample)
@@ -45,12 +47,12 @@ if args.sample > 0 and args.sample < len(all_files):
 else:
     print(f"Analyzing {len(all_files)} face images from '{FACE_DIR}'")
 
-# ---- Load detector (downloads models on first run) ----
+# ---- Load detector ----
 from deepfake_detector import predict_batch
 
 print()
 print("Running inference...")
-t0 = time.time()
+t0      = time.time()
 results = predict_batch(all_files, batch_size=32)
 elapsed = time.time() - t0
 
@@ -60,7 +62,6 @@ print(f"{'#':<6} {'File':<22} {'REAL %':>8} {'FAKE %':>8}  Verdict")
 print("-" * 58)
 
 FAKE_THRESHOLD = 0.5
-
 fake_count  = 0
 real_count  = 0
 fake_scores = []
@@ -70,8 +71,8 @@ for i, r in enumerate(results):
     real_pct = r["real"] * 100
     fake_pct = r["fake"] * 100
     verdict  = "[FAKE]" if r["fake"] >= FAKE_THRESHOLD else "[REAL]"
-
     fake_scores.append(r["fake"])
+
     if r["fake"] >= FAKE_THRESHOLD:
         fake_count += 1
     else:
@@ -80,9 +81,10 @@ for i, r in enumerate(results):
     print(f"{i+1:<6} {fname:<22} {real_pct:>7.1f}% {fake_pct:>7.1f}%  {verdict}")
 
 # ---- Aggregate summary ----
-total  = len(results)
+total    = len(results)
 avg_fake = sum(fake_scores) / total * 100
 avg_real = 100 - avg_fake
+
 fake_pct_total = fake_count / total * 100
 real_pct_total = real_count / total * 100
 
