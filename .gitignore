@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 venv/
 aligned_faces/
+debug_faces/
 build/
 dist/
 *.mp4
