@@ -1,4 +1,6 @@
 __pycache__/
+.cache/
+.vscode/
 .venv/
 aligned_faces/
 build/

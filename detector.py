@@ -1,34 +1,46 @@
+"""
+detector.py  (YOLOv8-face edition)
+-----------
+Replaces InsightFace (CPU ONNX) with YOLOv8-face (GPU).
+Kept the same init_detector / detect_faces interface so extractor.py
+still works without changes.
+
+For pipeline.py, batched inference is handled directly via yolo_model()
+in _detect_worker_batch — this file is used by extractor.py only.
+"""
+
 import torch
-import cv2
-from insightface.app import FaceAnalysis
+import numpy as np
+from ultralytics import YOLO
 
-app = None
-current_ctx = None
-current_det_size = None
+_model  = None
+_device = None
 
-def init_detector(use_gpu=True, det_size=(640, 640)):
-    global app, current_ctx, current_det_size
-    
-    ctx_id = 0 if (use_gpu and torch.cuda.is_available()) else -1
-    
-    # Only reinitialize if settings changed or app is None
-    if app is None or ctx_id != current_ctx or det_size != current_det_size:
-        print(f"[Detector] Initializing InsightFace: ctx_id={ctx_id}, det_size={det_size}")
-        app = FaceAnalysis(
-            name="buffalo_sc",
-            allowed_modules=["detection"],
-            providers=["CUDAExecutionProvider", "CPUExecutionProvider"] if use_gpu else ["CPUExecutionProvider"]
-        )
-        app.prepare(ctx_id=ctx_id, det_size=det_size)
-        current_ctx = ctx_id
-        current_det_size = det_size
 
-def detect_faces(image):
+def init_detector(use_gpu=True, det_size=(299, 299)):
+    global _model, _device
+    _device = "cuda" if (use_gpu and torch.cuda.is_available()) else "cpu"
+    print(f"[Detector] Loading YOLOv8-face on {_device}...")
+    _model = YOLO("yolov8n-face.pt")
+    _model.to(_device)
+    print(f"[Detector] YOLOv8-face ready.")
+
+
+def detect_faces(image, conf=0.4):
     """
-    image: BGR image (OpenCV)
-    returns: list of Face objects
+    image : BGR numpy array (same interface as old InsightFace version)
+    returns: list of bbox arrays [x1, y1, x2, y2, conf, cls]
+             sorted by confidence descending (best face first)
     """
-    if app is None:
-        init_detector() # fallback default
-    faces = app.get(image)
-    return faces
+    global _model
+    if _model is None:
+        init_detector()
+
+    results = _model(image, verbose=False, conf=conf)[0]
+
+    if results.boxes is None or len(results.boxes) == 0:
+        return []
+
+    boxes = results.boxes.data.cpu().numpy()    # (N,6): x1,y1,x2,y2,conf,cls
+    boxes = boxes[boxes[:, 4].argsort()[::-1]]  # sort by confidence descending
+    return boxes
